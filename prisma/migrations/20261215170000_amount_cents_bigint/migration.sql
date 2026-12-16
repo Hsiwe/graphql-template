@@ -1,0 +1,1 @@
+ALTER TABLE "transactions" ALTER COLUMN "amount" TYPE bigint USING (ROUND("amount" * 100)::bigint);

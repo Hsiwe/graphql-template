@@ -8,6 +8,7 @@
   "type": "module",
   "scripts": {
     "postinstall": "prisma generate",
+    "migrate:prod": "prisma migrate deploy",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" prisma.config.ts",
     "start": "nest start",

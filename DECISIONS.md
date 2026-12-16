@@ -3,84 +3,88 @@
 Why this project is built the way it is, in the owner's own words. Each
 `<!-- OWNER: ... -->` block is for you to replace with your answer.
 
-
 ## Money type
 
-Chosen: `amount` is `Float` / `DOUBLE PRECISION`.
+Chosen: `amount` is `BigInt`
 
-<!-- OWNER: which type you store and return amounts as, and why; what the
-README output would look like with the other option -->
+Storing amount as BigInt and stores cents(or some other lowest currency denominator) 
+because `Float` is just a bad idea(rounding errors), something like 
+`numeric(19,4)` can be fine too, but it requires more code to handle.
 
+If we used Float instead, then API responses would contain decimal points, so
+for example instead of `balance: 592368` it would return `balance: 5923.68`
 
 ## Primary keys and seed data
 
 Chosen: `SERIAL` ids.
 
-<!-- OWNER: what happens on the first insert after the seed, and how you
-handled it -->
+The first id hits a PK conflict because the seed transaction does not advance
+PG sequences. Fixed it by running setval() + pg_get_serial_sequence.
+Created a new migration that does it automatically.
 
 
 ## Balance and available
 
-Chosen: _not decided yet_
+Chosen: 
+`balance` = (sum of COMPLETED incoming) - (COMPLETED outgoing)
+transactions 
+`available` = `balance` - (HELD outgoing (reserved))
+FAILED never counts
 
-<!-- OWNER: which transactions count towards balance and towards available
-(statuses, holds, parent_id), with an example from the data -->
+For example: EUR account of user Alice has: 
+`{"balance": 97262, "available": 97262}` because there are no outgoing HELD
+transactions.
 
 
 ## Monthly stats
 
-Chosen: _not decided yet_
-
-<!-- OWNER: how months are cut (time zone), what counts as income and
-expense (own-account transfers, refunds, chargebacks), and what you do about
-accounts in different currencies -->
-
+Chosen: months are cut by UTC `YYYY-MM`; 
+Each statistic is scoped per currency (one row per month/currency pair)
+Self-transfers between accounts of the same user do not count as income or
+expense, also only COMPLETED transactions are counted.
 
 ## Mutations and concurrency
 
-Chosen: _not decided yet_
+Chosen: mutations on one account are serialized in-process by a per-account
+promise chain, with no database-level locks.
+This is safe across replicas because nginx pins each client to a single replica
+with consistent hashing.
 
-<!-- OWNER: what stops two concurrent withdrawals or transfers from
-overdrawing an account when the app runs in two replicas -->
-
+But it can be dangerous if one client has different devices with different IPs,
+or if withdrawals can come from external resources. In case we need a true
+distributed lock use something like Redis+Redlock or Postgresql serialization.
 
 ## Nested data in GraphQL
 
-Chosen: _not decided yet_
+Chosen: the `user` query loads the whole aggregate(over-fetches) in a single 
+db call (user with accounts, each with incoming and outgoing transactions) 
+and computes `balance`, `available` and `monthlyStats` in TypeScript.
 
-<!-- OWNER: how user -> accounts -> transactions / monthlyStats are loaded,
-and what queries hit the database for the README query (without
-transactions) -->
-
+Most user queries will need accounts+transactions info anyway(there are basically
+no other data to be fetched). So if we try to remove over-fetching we will just
+waste time on something that will not be relevant most of the time.
 
 ## Database initialization
 
-Chosen: _not decided yet_
+Chosen: prisma migrate deploy
 
-<!-- OWNER: how and where migrations run, what happens when two replicas
-start at the same time, and how you would make them run exactly once -->
+Migrations are called from Dockerfile before starting the app.
+Prisma migrations already take advisory lock on Postgres migration table, so
+they run exactly once.
 
 
 ## Dockerfile
 
-Chosen: _not decided yet_
+Chosen: Use node:alpine base image, install dependencies and run the app
 
-<!-- OWNER: what ends up in the final image and why; its size and start
-time -->
+Final image has dependencies, runs migrations and the app itself. Size is ~750Mb,
+startup time around 6 seconds on local machine.
 
+## Replicas
 
-## Template conventions
+Chosen: `app` runs as two replicas (`deploy.replicas: 2`,
+docker-compose.yml); nginx uses `hash $remote_addr consistent` to pin each 
+client to a single replica with.
 
-Chosen: _not decided yet_
-
-<!-- OWNER: which conventions from .claude/skills you kept, changed or
-removed, and why -->
-
-
-## What I delegated
-
-Chosen: _not decided yet_
-
-<!-- OWNER: what you wrote or decided yourself, what you delegated to a
-tool, and how you checked the result -->
+The simplest way since we already have docker-compose.yml, so we don't have to
+use tools like pm2.
